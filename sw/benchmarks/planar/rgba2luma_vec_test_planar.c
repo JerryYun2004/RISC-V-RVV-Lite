@@ -13,7 +13,7 @@ static void print_str(const char *s) {
   while (*s) putchar_uart(*s++);
 }
 
-#define NPIX 16
+#define NPIX 100
 
 /*
  * Planar RGB layout, one 32-bit word per channel sample.

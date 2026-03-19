@@ -32,17 +32,18 @@ static constexpr uint32_t DMEM_BASE = 0x00000000u;
 // -----------------------------
 // Fixed planar benchmark layout (must match link_planar.ld)
 // -----------------------------
-static constexpr uint32_t PLANAR_NPIX = 16u;
-static constexpr uint32_t IN_R_ADDR   = 0x00001000u;
-static constexpr uint32_t IN_G_ADDR   = 0x00002000u;
-static constexpr uint32_t IN_B_ADDR   = 0x00003000u;
-static constexpr uint32_t OUT_Y_ADDR  = 0x00004000u;
+// 1 million pixels and smaller pixel counts
+static constexpr uint32_t PLANAR_NPIX = 1000000u;
+static constexpr uint32_t IN_R_ADDR   = 0x00100000u;
+static constexpr uint32_t IN_G_ADDR   = 0x00500000u;
+static constexpr uint32_t IN_B_ADDR   = 0x00900000u;
+static constexpr uint32_t OUT_Y_ADDR  = 0x00D00000u;
 
 // -----------------------------
 // Simple memory model
 // -----------------------------
-static constexpr uint32_t IMEM_BYTES = 1024 * 1024;  // 64 KiB
-static constexpr uint32_t DMEM_BYTES = 1024 * 1024;  // 64 KiB
+static constexpr uint32_t IMEM_BYTES = 32 * 1024 * 1024;  // 64 KiB
+static constexpr uint32_t DMEM_BYTES = 32 * 1024 * 1024;  // 64 KiB
 static std::vector<uint8_t> imem(IMEM_BYTES, 0);
 static std::vector<uint8_t> dmem(DMEM_BYTES, 0);
 

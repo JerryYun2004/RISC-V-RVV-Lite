@@ -20,36 +20,51 @@
 #define UART_MMIO_ADDR 0x10000000u
 #endif
 
-
 static vluint64_t main_time = 0;
 double sc_time_stamp() { return static_cast<double>(main_time); }
 
 // -----------------------------
-// Address map (match your link.ld / SoC map)
+// Address map (single low-memory map for this test)
 // -----------------------------
 static constexpr uint32_t IMEM_BASE = 0x00000000u;
-static constexpr uint32_t DMEM_BASE = 0x80000000u;
+static constexpr uint32_t DMEM_BASE = 0x00000000u;
 
 // -----------------------------
-// Fixed planar benchmark layout (must match link.ld)
+// Fixed planar benchmark layout (must match linker script)
+// Toggle ONE block below by commenting/uncommenting.
+// Also make sure your linked program was built with the matching linker script.
 // -----------------------------
 
-// 8000 pixels
-// static constexpr uint32_t PLANAR_NPIX  = 8000u;
-// static constexpr uint32_t IN_R_ADDR    = 0x00010000u;
-// static constexpr uint32_t IN_G_ADDR    = 0x00018000u;
-// static constexpr uint32_t IN_B_ADDR    = 0x00020000u;
-// static constexpr uint32_t OUT_Y_ADDR   = 0x00028000u;
+// // === ACTIVE CONFIG: 100 pixels ===
+// static constexpr uint32_t PLANAR_NPIX = 100u;
+// static constexpr uint32_t IN_R_ADDR   = 0x00010000u;
+// static constexpr uint32_t IN_G_ADDR   = 0x00011000u;
+// static constexpr uint32_t IN_B_ADDR   = 0x00012000u;
+// static constexpr uint32_t OUT_Y_ADDR  = 0x00013000u;
 
-// 100000 pixels
+// === 1000 pixels ===
+// static constexpr uint32_t PLANAR_NPIX = 1000u;
+// static constexpr uint32_t IN_R_ADDR   = 0x00010000u;
+// static constexpr uint32_t IN_G_ADDR   = 0x00012000u;
+// static constexpr uint32_t IN_B_ADDR   = 0x00014000u;
+// static constexpr uint32_t OUT_Y_ADDR  = 0x00016000u;
+
+// === 10000 pixels ===
+// static constexpr uint32_t PLANAR_NPIX = 10000u;
+// static constexpr uint32_t IN_R_ADDR   = 0x00010000u;
+// static constexpr uint32_t IN_G_ADDR   = 0x00020000u;
+// static constexpr uint32_t IN_B_ADDR   = 0x00030000u;
+// static constexpr uint32_t OUT_Y_ADDR  = 0x00040000u;
+
+// === 100000 pixels ===
 // static constexpr uint32_t PLANAR_NPIX = 100000u;
 // static constexpr uint32_t IN_R_ADDR   = 0x00010000u;
 // static constexpr uint32_t IN_G_ADDR   = 0x00080000u;
 // static constexpr uint32_t IN_B_ADDR   = 0x000F0000u;
 // static constexpr uint32_t OUT_Y_ADDR  = 0x00160000u;
 
-// 1 million pixels and smaller pixel counts
-static constexpr uint32_t PLANAR_NPIX = 16u;
+// === 1000000 pixels ===
+static constexpr uint32_t PLANAR_NPIX = 1000000u;
 static constexpr uint32_t IN_R_ADDR   = 0x00100000u;
 static constexpr uint32_t IN_G_ADDR   = 0x00500000u;
 static constexpr uint32_t IN_B_ADDR   = 0x00900000u;
@@ -264,13 +279,6 @@ int main(int argc, char** argv) {
   dut->fetch_enable_i = 1;
   std::cout << "[TB] Reset released, fetch_enable_i=1, starting simulation loop...\n";
 
-  // ----------------------------
-  // OBI 1-deep, fixed 1-cycle response per port (strict, Croc-style)
-  // - Accept on req&&gnt (sampled at clk=0 eval)
-  // - Respond next cycle with rvalid pulse (clk=0)
-  // - Never assert gnt during rvalid
-  // ----------------------------
-
   bool if_resp_due = false;
   uint32_t if_resp_addr = 0;
 
@@ -278,19 +286,14 @@ int main(int argc, char** argv) {
   uint32_t d_resp_addr = 0;
   bool d_resp_is_write = false;
 
-  // For debug, track last accepted
   uint64_t uart_chars = 0;
   bool done_seen = false;
   uint32_t done_value = 0;
   uint64_t done_cycle = 0;
 
   for (uint64_t cyc = 0; cyc < max_cycles; cyc++) {
-    // ----------------------------
-    // Phase A: clk low, drive subordinate inputs for this cycle, then eval
-    // ----------------------------
     dut->clk_i = 0;
 
-    // IF response
     dut->instr_rvalid_i = if_resp_due ? 1 : 0;
     dut->instr_err_i = 0;
     uint32_t if_insn = 0;
@@ -303,7 +306,6 @@ int main(int argc, char** argv) {
       dut->instr_rdata_i = 0;
     }
 
-    // D response
     dut->data_rvalid_i = d_resp_due ? 1 : 0;
     dut->data_err_i = 0;
     uint32_t d_rdata = 0;
@@ -318,14 +320,12 @@ int main(int argc, char** argv) {
       dut->data_rdata_i = 0;
     }
 
-    // Grants: only when not issuing rvalid on that port (strict 1-deep)
     dut->instr_gnt_i = (if_resp_due ? 0 : 1);
     dut->data_gnt_i  = (d_resp_due  ? 0 : 1);
 
     dut->eval();
     main_time++;
 
-    // Optional traces (log what we *responded* this cycle)
     if (trace_if && if_resp_due) {
       std::cout << "[IF] resp pc=0x" << std::hex << std::setw(8) << std::setfill('0')
                 << if_resp_addr << " insn=0x" << std::setw(8) << if_insn << std::dec << "\n";
@@ -336,13 +336,9 @@ int main(int argc, char** argv) {
                 << std::setw(8) << d_rdata << std::dec << "\n";
     }
 
-    // ----------------------------
-    // Sample requests at clk low (after eval) and decide accepts
-    // ----------------------------
     const bool if_fire = (dut->instr_req_o && dut->instr_gnt_i);
     const bool d_fire  = (dut->data_req_o  && dut->data_gnt_i);
 
-    // Latch what we accepted now; schedule responses for next cycle.
     bool if_resp_due_next = false;
     uint32_t if_resp_addr_next = 0;
 
@@ -365,7 +361,6 @@ int main(int argc, char** argv) {
       const uint32_t wdata = (uint32_t)dut->data_wdata_o;
       const uint8_t be = (uint8_t)dut->data_be_o;
 
-      // Apply store side effects at accept time.
       if (we) {
         if (addr == UART_MMIO_ADDR) {
           char c = (char)(wdata & 0xFFu);
@@ -380,7 +375,6 @@ int main(int argc, char** argv) {
         }
       }
 
-      // Always provide a completion response next cycle (RD or WR).
       d_resp_due_next = true;
       d_resp_addr_next = addr;
       d_resp_is_write_next = we;
@@ -392,7 +386,6 @@ int main(int argc, char** argv) {
       }
     }
 
-    // Progress print (post-eval sampled at clk low)
     if (print_every != 0 && ((cyc % print_every) == 0)) {
       std::cout << "[TB] cyc=" << std::dec << cyc
                 << " instr_req=" << (int)dut->instr_req_o
@@ -409,14 +402,10 @@ int main(int argc, char** argv) {
                 << std::dec << "\n";
     }
 
-    // ----------------------------
-    // Phase B: rising edge
-    // ----------------------------
     dut->clk_i = 1;
     dut->eval();
     main_time++;
 
-    // Advance scheduled responses
     if_resp_due = if_resp_due_next;
     if_resp_addr = if_resp_addr_next;
 
@@ -424,7 +413,6 @@ int main(int argc, char** argv) {
     d_resp_addr = d_resp_addr_next;
     d_resp_is_write = d_resp_is_write_next;
 
-    // Termination: after DONE is observed, run a few cycles to let core consume completion, then stop.
     if (done_seen && (cyc > (done_cycle + 4))) {
       std::cout << "[TB] DONE seen (addr=0x" << std::hex << DONE_MMIO_ADDR
                 << ") value=0x" << std::setw(8) << std::setfill('0') << done_value

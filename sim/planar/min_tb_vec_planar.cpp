@@ -20,35 +20,27 @@
 #define UART_MMIO_ADDR 0x10000000u
 #endif
 
+#ifndef PERF_START_MMIO_ADDR
+#define PERF_START_MMIO_ADDR 0xFFFF0004u
+#endif
+
+#ifndef PERF_END_MMIO_ADDR
+#define PERF_END_MMIO_ADDR 0xFFFF0008u
+#endif
+
 
 static vluint64_t main_time = 0;
 double sc_time_stamp() { return static_cast<double>(main_time); }
 
 // -----------------------------
-// Address map (match your link.ld / SoC map)
+// Address map (single low-memory map for this test)
 // -----------------------------
 static constexpr uint32_t IMEM_BASE = 0x00000000u;
-static constexpr uint32_t DMEM_BASE = 0x80000000u;
+static constexpr uint32_t DMEM_BASE = 0x00000000u;
 
 // -----------------------------
-// Fixed planar benchmark layout (must match link.ld)
+// Fixed planar benchmark layout (must match link_planar.ld)
 // -----------------------------
-
-// 8000 pixels
-// static constexpr uint32_t PLANAR_NPIX  = 8000u;
-// static constexpr uint32_t IN_R_ADDR    = 0x00010000u;
-// static constexpr uint32_t IN_G_ADDR    = 0x00018000u;
-// static constexpr uint32_t IN_B_ADDR    = 0x00020000u;
-// static constexpr uint32_t OUT_Y_ADDR   = 0x00028000u;
-
-// 100000 pixels
-// static constexpr uint32_t PLANAR_NPIX = 100000u;
-// static constexpr uint32_t IN_R_ADDR   = 0x00010000u;
-// static constexpr uint32_t IN_G_ADDR   = 0x00080000u;
-// static constexpr uint32_t IN_B_ADDR   = 0x000F0000u;
-// static constexpr uint32_t OUT_Y_ADDR  = 0x00160000u;
-
-// 1 million pixels and smaller pixel counts
 static constexpr uint32_t PLANAR_NPIX = 1000000u;
 static constexpr uint32_t IN_R_ADDR   = 0x00100000u;
 static constexpr uint32_t IN_G_ADDR   = 0x00500000u;
@@ -203,8 +195,8 @@ int main(int argc, char** argv) {
   }
 
   std::string hex_path = argv[1];
-  uint64_t max_cycles = 200000;
-  uint64_t print_every = 20000;
+  uint64_t max_cycles = 20000000;
+  uint64_t print_every = 1000000;
   bool trace_if = false;
   bool trace_d = false;
 
@@ -280,6 +272,10 @@ int main(int argc, char** argv) {
 
   // For debug, track last accepted
   uint64_t uart_chars = 0;
+  bool perf_start_seen = false;
+  bool perf_end_seen = false;
+  uint64_t perf_start_cycle = 0;
+  uint64_t perf_end_cycle = 0;
   bool done_seen = false;
   uint32_t done_value = 0;
   uint64_t done_cycle = 0;
@@ -371,6 +367,12 @@ int main(int argc, char** argv) {
           char c = (char)(wdata & 0xFFu);
           std::cout << c << std::flush;
           uart_chars++;
+        } else if (addr == PERF_START_MMIO_ADDR) {
+          perf_start_seen = true;
+          perf_start_cycle = cyc;
+        } else if (addr == PERF_END_MMIO_ADDR) {
+          perf_end_seen = true;
+          perf_end_cycle = cyc;
         } else if (addr == DONE_MMIO_ADDR) {
           done_seen = true;
           done_value = wdata;
@@ -431,6 +433,16 @@ int main(int argc, char** argv) {
                 << std::dec << " at cyc=" << done_cycle << "\n";
       break;
     }
+  }
+
+  if (perf_start_seen) {
+    std::cout << "[TB] PERF_START seen at cyc=" << perf_start_cycle << "\n";
+  }
+  if (perf_end_seen) {
+    std::cout << "[TB] PERF_END   seen at cyc=" << perf_end_cycle << "\n";
+  }
+  if (perf_start_seen && perf_end_seen && perf_end_cycle >= perf_start_cycle) {
+    std::cout << "[TB] KERNEL_CYCLES=" << (perf_end_cycle - perf_start_cycle) << "\n";
   }
 
   std::cout << "[TB] Finished\n";

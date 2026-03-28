@@ -16,6 +16,14 @@
 #define DONE_MMIO_ADDR 0xFFFF0000u
 #endif
 
+#ifndef PERF_START_MMIO_ADDR
+#define PERF_START_MMIO_ADDR 0xFFFF0004u
+#endif
+
+#ifndef PERF_END_MMIO_ADDR
+#define PERF_END_MMIO_ADDR 0xFFFF0008u
+#endif
+
 #ifndef UART_MMIO_ADDR
 #define UART_MMIO_ADDR 0x10000000u
 #endif
@@ -63,14 +71,11 @@ static inline void store_le_u32(std::vector<uint8_t>& mem, uint32_t off, uint32_
 }
 
 // Translate bus address -> dmem[] index.
-// Returns true if the address targets modeled DMEM, false otherwise.
 static inline bool dmem_translate(uint32_t addr, uint32_t& idx) {
-  // Map 0x8000_0000 .. 0x8000_0000+DMEM_BYTES-1 into dmem[0..]
   if (addr >= DMEM_BASE && addr < (DMEM_BASE + DMEM_BYTES)) {
     idx = addr - DMEM_BASE;
     return true;
   }
-  // Optionally still allow low addresses (some programs may use them).
   if (addr < DMEM_BYTES) {
     idx = addr;
     return true;
@@ -80,11 +85,6 @@ static inline bool dmem_translate(uint32_t addr, uint32_t& idx) {
 
 // -----------------------------
 // Hex loader for "objcopy -O verilog"
-// Supports:
-//   @00000000
-//   17 01 01 00 ...
-// Bytes listed in increasing addresses.
-// Returns number of bytes written.
 // -----------------------------
 static size_t load_objcopy_verilog_hex_bytes(const std::string& path,
                                              std::vector<uint8_t>& imem,
@@ -162,7 +162,6 @@ int main(int argc, char** argv) {
     }
   }
 
-  // Load program image
   imem.assign(IMEM_BYTES, 0);
   dmem.assign(DMEM_BYTES, 0);
   size_t loaded = load_objcopy_verilog_hex_bytes(hex_path, imem, dmem);
@@ -170,14 +169,12 @@ int main(int argc, char** argv) {
 
   Vcve2_top* dut = new Vcve2_top();
 
-  // Static inputs
   dut->clk_i = 0;
   dut->rst_ni = 0;
   dut->fetch_enable_i = 0;
   dut->hart_id_i = 0;
   dut->boot_addr_i = 0x00000000;
 
-  // Default bus inputs
   dut->instr_gnt_i = 0;
   dut->instr_rvalid_i = 0;
   dut->instr_rdata_i = 0;
@@ -188,7 +185,6 @@ int main(int argc, char** argv) {
   dut->data_rdata_i = 0;
   dut->data_err_i = 0;
 
-  // Reset: a few cycles
   for (int i = 0; i < 10; i++) {
     dut->clk_i = 0; dut->eval(); main_time++;
     dut->clk_i = 1; dut->eval(); main_time++;
@@ -212,6 +208,11 @@ int main(int argc, char** argv) {
   bool done_seen = false;
   uint32_t done_value = 0;
   uint64_t done_cycle = 0;
+
+  bool perf_start_seen = false;
+  bool perf_end_seen = false;
+  uint64_t perf_start_cycle = 0;
+  uint64_t perf_end_cycle = 0;
 
   for (uint64_t cyc = 0; cyc < max_cycles; cyc++) {
     dut->clk_i = 0;
@@ -289,6 +290,12 @@ int main(int argc, char** argv) {
           char c = (char)(wdata & 0xFFu);
           std::cout << c << std::flush;
           uart_chars++;
+        } else if (addr == PERF_START_MMIO_ADDR) {
+          perf_start_seen = true;
+          perf_start_cycle = cyc;
+        } else if (addr == PERF_END_MMIO_ADDR) {
+          perf_end_seen = true;
+          perf_end_cycle = cyc;
         } else if (addr == DONE_MMIO_ADDR) {
           done_seen = true;
           done_value = wdata;
@@ -334,7 +341,6 @@ int main(int argc, char** argv) {
 
     if_resp_due = if_resp_due_next;
     if_resp_addr = if_resp_addr_next;
-
     d_resp_due = d_resp_due_next;
     d_resp_addr = d_resp_addr_next;
     d_resp_is_write = d_resp_is_write_next;
@@ -345,6 +351,16 @@ int main(int argc, char** argv) {
                 << std::dec << " at cyc=" << done_cycle << "\n";
       break;
     }
+  }
+
+  if (perf_start_seen) {
+    std::cout << "[TB] PERF_START seen at cyc=" << perf_start_cycle << "\n";
+  }
+  if (perf_end_seen) {
+    std::cout << "[TB] PERF_END   seen at cyc=" << perf_end_cycle << "\n";
+  }
+  if (perf_start_seen && perf_end_seen && perf_end_cycle >= perf_start_cycle) {
+    std::cout << "[TB] KERNEL_CYCLES=" << (perf_end_cycle - perf_start_cycle) << "\n";
   }
 
   std::cout << "[TB] Finished\n";

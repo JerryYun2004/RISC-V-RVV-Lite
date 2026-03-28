@@ -16,6 +16,14 @@
 #define DONE_MMIO_ADDR 0xFFFF0000u
 #endif
 
+#ifndef PERF_START_MMIO_ADDR
+#define PERF_START_MMIO_ADDR 0xFFFF0004u
+#endif
+
+#ifndef PERF_END_MMIO_ADDR
+#define PERF_END_MMIO_ADDR 0xFFFF0008u
+#endif
+
 #ifndef UART_MMIO_ADDR
 #define UART_MMIO_ADDR 0x10000000u
 #endif
@@ -32,7 +40,6 @@ static constexpr uint32_t DMEM_BASE = 0x00000000u;
 // -----------------------------
 // Fixed planar benchmark layout (must match link_planar.ld)
 // -----------------------------
-// 1 million pixels and smaller pixel counts
 static constexpr uint32_t PLANAR_NPIX = 1000000u;
 static constexpr uint32_t IN_R_ADDR   = 0x00100000u;
 static constexpr uint32_t IN_G_ADDR   = 0x00500000u;
@@ -42,8 +49,8 @@ static constexpr uint32_t OUT_Y_ADDR  = 0x00D00000u;
 // -----------------------------
 // Simple memory model
 // -----------------------------
-static constexpr uint32_t IMEM_BYTES = 32 * 1024 * 1024;  // 64 KiB
-static constexpr uint32_t DMEM_BYTES = 32 * 1024 * 1024;  // 64 KiB
+static constexpr uint32_t IMEM_BYTES = 32 * 1024 * 1024;  // 32 MB
+static constexpr uint32_t DMEM_BYTES = 32 * 1024 * 1024;  // 32 MB
 static std::vector<uint8_t> imem(IMEM_BYTES, 0);
 static std::vector<uint8_t> dmem(DMEM_BYTES, 0);
 
@@ -72,8 +79,6 @@ static inline void store_le_u32(std::vector<uint8_t>& mem, uint32_t off, uint32_
   }
 }
 
-// Translate bus address -> dmem[] index.
-// Returns true if the address targets modeled DMEM, false otherwise.
 static inline bool dmem_translate(uint32_t addr, uint32_t& idx) {
   if (addr >= DMEM_BASE && addr < (DMEM_BASE + DMEM_BYTES)) {
     idx = addr - DMEM_BASE;
@@ -82,8 +87,6 @@ static inline bool dmem_translate(uint32_t addr, uint32_t& idx) {
   return false;
 }
 
-// For this bare-metal setup, low addresses belong to the unified RAM image
-// loaded from the hex file (text/rodata/data/bss all share the same address space).
 static inline uint32_t data_load_u32(uint32_t addr) {
   uint32_t off = 0;
   if (addr < IMEM_BYTES && imem_translate(addr, off)) {
@@ -124,14 +127,6 @@ static void preload_planar_rgb_inputs(void) {
             << std::dec << "\n";
 }
 
-// -----------------------------
-// Hex loader for "objcopy -O verilog"
-// Supports:
-//   @00000000
-//   17 01 01 00 ...
-// Bytes listed in increasing addresses.
-// Returns number of bytes written.
-// -----------------------------
 static size_t load_objcopy_verilog_hex_bytes(const std::string& path,
                                              std::vector<uint8_t>& imem,
                                              std::vector<uint8_t>& dmem) {
@@ -187,8 +182,8 @@ int main(int argc, char** argv) {
   }
 
   std::string hex_path = argv[1];
-  uint64_t max_cycles = 200000;
-  uint64_t print_every = 20000;
+  uint64_t max_cycles = 20000000;
+  uint64_t print_every = 1000000;
   bool trace_if = false;
   bool trace_d = false;
 
@@ -208,7 +203,6 @@ int main(int argc, char** argv) {
     }
   }
 
-  // Load program image
   imem.assign(IMEM_BYTES, 0);
   dmem.assign(DMEM_BYTES, 0);
   size_t loaded = load_objcopy_verilog_hex_bytes(hex_path, imem, dmem);
@@ -217,14 +211,12 @@ int main(int argc, char** argv) {
 
   Vcve2_top* dut = new Vcve2_top();
 
-  // Static inputs
   dut->clk_i = 0;
   dut->rst_ni = 0;
   dut->fetch_enable_i = 0;
   dut->hart_id_i = 0;
   dut->boot_addr_i = 0x00000000;
 
-  // Default bus inputs
   dut->instr_gnt_i = 0;
   dut->instr_rvalid_i = 0;
   dut->instr_rdata_i = 0;
@@ -235,7 +227,6 @@ int main(int argc, char** argv) {
   dut->data_rdata_i = 0;
   dut->data_err_i = 0;
 
-  // Reset: a few cycles
   for (int i = 0; i < 10; i++) {
     dut->clk_i = 0; dut->eval(); main_time++;
     dut->clk_i = 1; dut->eval(); main_time++;
@@ -259,6 +250,10 @@ int main(int argc, char** argv) {
   bool done_seen = false;
   uint32_t done_value = 0;
   uint64_t done_cycle = 0;
+  bool perf_start_seen = false;
+  bool perf_end_seen = false;
+  uint64_t perf_start_cycle = 0;
+  uint64_t perf_end_cycle = 0;
 
   for (uint64_t cyc = 0; cyc < max_cycles; cyc++) {
     dut->clk_i = 0;
@@ -335,6 +330,12 @@ int main(int argc, char** argv) {
           char c = (char)(wdata & 0xFFu);
           std::cout << c << std::flush;
           uart_chars++;
+        } else if (addr == PERF_START_MMIO_ADDR) {
+          perf_start_seen = true;
+          perf_start_cycle = cyc;
+        } else if (addr == PERF_END_MMIO_ADDR) {
+          perf_end_seen = true;
+          perf_end_cycle = cyc;
         } else if (addr == DONE_MMIO_ADDR) {
           done_seen = true;
           done_value = wdata;
@@ -388,6 +389,16 @@ int main(int argc, char** argv) {
                 << std::dec << " at cyc=" << done_cycle << "\n";
       break;
     }
+  }
+
+  if (perf_start_seen) {
+    std::cout << "[TB] PERF_START seen at cyc=" << perf_start_cycle << "\n";
+  }
+  if (perf_end_seen) {
+    std::cout << "[TB] PERF_END   seen at cyc=" << perf_end_cycle << "\n";
+  }
+  if (perf_start_seen && perf_end_seen && perf_end_cycle >= perf_start_cycle) {
+    std::cout << "[TB] KERNEL_CYCLES=" << (perf_end_cycle - perf_start_cycle) << "\n";
   }
 
   std::cout << "[TB] Finished\n";

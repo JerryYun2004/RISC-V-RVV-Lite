@@ -2,6 +2,10 @@
 
 extern void putchar_uart(char c);
 
+static volatile uint32_t *const DONE_MMIO       = (volatile uint32_t *)0xFFFF0000u;
+static volatile uint32_t *const PERF_START_MMIO = (volatile uint32_t *)0xFFFF0004u;
+static volatile uint32_t *const PERF_END_MMIO   = (volatile uint32_t *)0xFFFF0008u;
+
 static void print_u32_hex(uint32_t x) {
   const char *hex = "0123456789abcdef";
   for (int i = 7; i >= 0; --i) putchar_uart(hex[(x >> (i * 4)) & 0xF]);
@@ -33,9 +37,11 @@ int main(void) {
     in_pixels[i] = (0xAAu << 24) | (bb << 16) | (gg << 8) | (rr << 0);
   }
 
+  *PERF_START_MMIO = 1u;
   for (int i = 0; i < NPIX; i++) {
     out_luma32[i] = rgba2luma_scalar_u32(in_pixels[i]);
   }
+  *PERF_END_MMIO = 1u;
 
   // checksum: low 8 bits only, exactly like vector benchmark meaning
   uint32_t sum = 0;
@@ -44,6 +50,9 @@ int main(void) {
   print_str("[rgba2luma_scalar] sum=");
   print_u32_hex(sum);
   print_str("\n");
+
+  *DONE_MMIO = sum;
+  for (;;) {}
 
   return 0;
 }

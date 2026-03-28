@@ -26,6 +26,10 @@
 #define RVV_OPIVX(f6, vd, rs1, vs2) \
   .word (((f6) << 26) | (1 << 25) | ((vs2) << 20) | ((rs1) << 15) | (F3_OPIVX << 12) | ((vd) << 7) | OPV)
 
+
+
+
+
 /*
  * matmul8_vec(a=a0, bt=a1, c=a2, tmp=a3)
  *
@@ -34,13 +38,10 @@
  * C  is 8x8 row-major.
  * tmp is 8 words used as a scratch reduction buffer.
  *
- * Uses only the minimal ops already present in your design:
- *   vsetvli, vle32.v, vse32.v, vmul.vv
- *
- * Reuse strategy:
- *   - preload 4 rows of BT into VRF and reuse across all 8 rows of A
- *   - then preload the next 4 rows of BT and repeat
+ * Only using vsetvli, vle32.v, vse32.v, vmul.vv
  */
+
+
 matmul8_vec:
     addi sp, sp, -28
     sw   ra, 24(sp)
@@ -59,7 +60,7 @@ matmul8_vec:
     li   t0, 8
     RVV_VSETVLI(5, 5, 0x0D0) /* t0 gets VL, e32,m1,ta,ma */
 
-    /* ---------------- block j = 0..3 ---------------- */
+   // block j[1] to j[3]
     mv   t1, s1
     RVV_VLE32(4, 6)          /* v4 = BT row 0 */
     addi t1, t1, 32
@@ -79,7 +80,7 @@ matmul8_vec:
     mv   a4, s4
     RVV_VLE32(1, 14)         /* v1 = A row */
 
-    /* C[i][0] */
+    // C[i][0]
     RVV_OPIVV(F6_VMUL, 2, 4, 1)
     mv   a5, s3
     RVV_VSE32(2, 15)
@@ -100,7 +101,7 @@ matmul8_vec:
     add  a6, a6, a7
     sw   a6, 0(s5)
 
-    /* C[i][1] */
+    // C[i][1]
     RVV_OPIVV(F6_VMUL, 2, 5, 1)
     mv   a5, s3
     RVV_VSE32(2, 15)
@@ -121,7 +122,7 @@ matmul8_vec:
     add  a6, a6, a7
     sw   a6, 4(s5)
 
-    /* C[i][2] */
+    // C[i][2]
     RVV_OPIVV(F6_VMUL, 2, 6, 1)
     mv   a5, s3
     RVV_VSE32(2, 15)
@@ -142,7 +143,7 @@ matmul8_vec:
     add  a6, a6, a7
     sw   a6, 8(s5)
 
-    /* C[i][3] */
+    // C[i][3]
     RVV_OPIVV(F6_VMUL, 2, 7, 1)
     mv   a5, s3
     RVV_VSE32(2, 15)
@@ -168,22 +169,22 @@ matmul8_vec:
     addi t5, t5, -1
     bnez t5, 1b
 
-    /* ---------------- block j = 4..7 ---------------- */
+    // block j[4] to j[7]
     addi t1, s1, 128
     mv   t2, t1
-    RVV_VLE32(4, 7)          /* v4 = BT row 4 */
+    RVV_VLE32(4, 7)          //v4 = BT row 4 
     addi t2, t2, 32
     mv   t3, t2
-    RVV_VLE32(5, 28)         /* v5 = BT row 5 */
+    RVV_VLE32(5, 28)         // v5 = BT row 5
     addi t3, t3, 32
     mv   t4, t3
-    RVV_VLE32(6, 29)         /* v6 = BT row 6 */
+    RVV_VLE32(6, 29)         // v6 = BT row 6
     addi t4, t4, 32
     mv   t5, t4
-    RVV_VLE32(7, 30)         /* v7 = BT row 7 */
+    RVV_VLE32(7, 30)         // v7 = BT row 7
 
     mv   s4, s0
-    addi s5, s2, 16          /* column offset 4 */
+    addi s5, s2, 16          // column offset 4
     li   t6, 8
 2:
     mv   a4, s4

@@ -16,12 +16,12 @@
 #define DONE_MMIO_ADDR 0xFFFF0000u
 #endif
 
-#ifndef PERF_START_MMIO_ADDR
-#define PERF_START_MMIO_ADDR 0xFFFF0004u
+#ifndef COMP_START_MMIO_ADDR
+#define COMP_START_MMIO_ADDR 0xFFFF0004u
 #endif
 
-#ifndef PERF_END_MMIO_ADDR
-#define PERF_END_MMIO_ADDR 0xFFFF0008u
+#ifndef COMP_END_MMIO_ADDR
+#define COMP_END_MMIO_ADDR 0xFFFF0008u
 #endif
 
 #ifndef UART_MMIO_ADDR
@@ -253,10 +253,10 @@ int main(int argc, char** argv) {
   uint64_t cycles = 0;
   uint64_t uart_chars = 0;
   bool done = false;
-  bool perf_start_seen = false;
-  bool perf_end_seen = false;
-  uint64_t perf_start_cycle = 0;
-  uint64_t perf_end_cycle = 0;
+  bool comp_start_seen = false;
+  bool comp_end_seen = false;
+  uint64_t comp_start_cycle = 0;
+  uint64_t comp_end_cycle = 0;
 
   dut->eval();
   for (int i = 0; i < 5; i++) {
@@ -290,8 +290,8 @@ int main(int argc, char** argv) {
       dut->data_rvalid_i = 1;
       if (prev_data_we) {
         if (prev_data_addr != UART_MMIO_ADDR &&
-            prev_data_addr != PERF_START_MMIO_ADDR &&
-            prev_data_addr != PERF_END_MMIO_ADDR &&
+            prev_data_addr != COMP_START_MMIO_ADDR &&
+            prev_data_addr != COMP_END_MMIO_ADDR &&
             prev_data_addr != DONE_MMIO_ADDR) {
           data_store_u32(prev_data_addr, prev_data_wdata, prev_data_be);
         }
@@ -332,12 +332,12 @@ int main(int argc, char** argv) {
           char ch = (char)(prev_data_wdata & 0xFFu);
           std::cout << ch << std::flush;
           uart_chars++;
-        } else if (prev_data_addr == PERF_START_MMIO_ADDR) {
-          perf_start_seen = true;
-          perf_start_cycle = cycles;
-        } else if (prev_data_addr == PERF_END_MMIO_ADDR) {
-          perf_end_seen = true;
-          perf_end_cycle = cycles;
+        } else if (prev_data_addr == COMP_START_MMIO_ADDR) {
+          comp_start_seen = true;
+          comp_start_cycle = cycles;
+        } else if (prev_data_addr == COMP_END_MMIO_ADDR) {
+          comp_end_seen = true;
+          comp_end_cycle = cycles;
         } else if (prev_data_addr == DONE_MMIO_ADDR) {
           uint32_t val = prev_data_wdata;
           std::cout << "\n[TB] DONE seen (addr=0x" << std::hex << DONE_MMIO_ADDR
@@ -388,14 +388,14 @@ int main(int argc, char** argv) {
   std::printf("[TB] Golden total=0x%08x diag=0x%08x\n", golden_total, golden_diag);
   std::printf("[TB] Output check: %s (mismatches=%u)\n", mismatches ? "FAIL" : "PASS", mismatches);
 
-  if (perf_start_seen) {
-    std::cout << "[TB] PERF_START seen at cyc=" << perf_start_cycle << "\n";
+  if (comp_start_seen) {
+    std::cout << "[TB] COMP_START seen at cyc=" << comp_start_cycle << "\n";
   }
-  if (perf_end_seen) {
-    std::cout << "[TB] PERF_END   seen at cyc=" << perf_end_cycle << "\n";
+  if (comp_end_seen) {
+    std::cout << "[TB] COMP_END   seen at cyc=" << comp_end_cycle << "\n";
   }
-  if (perf_start_seen && perf_end_seen && perf_end_cycle >= perf_start_cycle) {
-    std::cout << "[TB] KERNEL_CYCLES=" << (perf_end_cycle - perf_start_cycle) << "\n";
+  if (comp_start_seen && comp_end_seen && comp_end_cycle >= comp_start_cycle) {
+    std::cout << "[TB] KERNEL_CYCLES=" << (comp_end_cycle - comp_start_cycle) << "\n";
   }
 
   if (!done) {

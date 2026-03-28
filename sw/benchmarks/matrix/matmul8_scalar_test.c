@@ -5,8 +5,8 @@ extern void putchar_uart(char c);
 #define MAT_N 8
 
 static volatile uint32_t *const DONE_MMIO       = (volatile uint32_t *)0xFFFF0000u;
-static volatile uint32_t *const PERF_START_MMIO = (volatile uint32_t *)0xFFFF0004u;
-static volatile uint32_t *const PERF_END_MMIO   = (volatile uint32_t *)0xFFFF0008u;
+static volatile uint32_t *const COMP_START_MMIO = (volatile uint32_t *)0xFFFF0004u;
+static volatile uint32_t *const COMP_END_MMIO   = (volatile uint32_t *)0xFFFF0008u;
 
 static uint32_t mat_a[MAT_N * MAT_N]   __attribute__((section(".mat_a")));
 static uint32_t mat_bt[MAT_N * MAT_N]  __attribute__((section(".mat_bt")));
@@ -22,7 +22,7 @@ static void print_str(const char *s) {
 }
 
 int main(void) {
-  *PERF_START_MMIO = 1u;
+  *COMP_START_MMIO = 1u;
 
   for (int i = 0; i < MAT_N; ++i) {
     for (int j = 0; j < MAT_N; ++j) {
@@ -34,7 +34,7 @@ int main(void) {
     }
   }
 
-  *PERF_END_MMIO = 1u;
+  *COMP_END_MMIO = 1u;
 
   uint32_t total = 0;
   uint32_t diag  = 0;

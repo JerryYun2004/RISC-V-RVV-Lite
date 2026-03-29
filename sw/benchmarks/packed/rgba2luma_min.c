@@ -43,7 +43,7 @@ int main(void) {
   }
   *PERF_END_MMIO = 1u;
 
-  // checksum: low 8 bits only, exactly like vector benchmark meaning
+  // checksum: low 8 bits only, exactly like vector benchmark
   uint32_t sum = 0;
   for (int i = 0; i < NPIX; i++) sum += (out_luma32[i] & 0xFFu);
 

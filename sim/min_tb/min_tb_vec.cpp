@@ -32,7 +32,7 @@ static vluint64_t main_time = 0;
 double sc_time_stamp() { return static_cast<double>(main_time); }
 
 // -----------------------------
-// Address map (match your link.ld / SoC map)
+// Address map
 // -----------------------------
 static constexpr uint32_t IMEM_BASE = 0x00000000u;
 static constexpr uint32_t DMEM_BASE = 0x80000000u;

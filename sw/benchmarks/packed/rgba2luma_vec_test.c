@@ -33,7 +33,7 @@ int main(void) {
   rgba2luma_vec(in_pixels, out_luma32, NPIX);
   *PERF_END_MMIO = 1u;
 
-  // checksum (use low 8 bits only, same meaning as original)
+  // checksum (use low 8 bits only)
   uint32_t sum = 0;
   for (int i = 0; i < NPIX; i++) sum += (out_luma32[i] & 0xFFu);
 

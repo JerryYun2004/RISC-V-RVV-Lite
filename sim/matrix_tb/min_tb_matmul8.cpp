@@ -36,7 +36,7 @@ static constexpr uint32_t DMEM_BASE = 0x80000000u;
 
 static constexpr uint32_t MAT_N       = 8u;
 static constexpr uint32_t MAT_A_ADDR  = 0x00010000u;
-static constexpr uint32_t MAT_BT_ADDR = 0x00011000u;
+static constexpr uint32_t MAT_B_ADDR  = 0x00011000u;
 static constexpr uint32_t MAT_C_ADDR  = 0x00012000u;
 static constexpr uint32_t TMP_ADDR    = 0x00013000u;
 
@@ -127,7 +127,7 @@ static void preload_matmul8_inputs(void) {
 
   for (uint32_t j = 0; j < MAT_N; ++j) {
     for (uint32_t k = 0; k < MAT_N; ++k) {
-      data_store_u32(MAT_BT_ADDR + 4u * (j * MAT_N + k), b[k][j], 0xFu);
+      data_store_u32(MAT_B_ADDR + 4u * (j * MAT_N + k), b[j][k], 0xFu);
     }
   }
 
@@ -140,7 +140,7 @@ static void preload_matmul8_inputs(void) {
 
   std::cout << "[TB] Preloaded matmul8 inputs"
             << " A@0x"  << std::hex << std::setw(8) << std::setfill('0') << MAT_A_ADDR
-            << " BT@0x" << std::setw(8) << MAT_BT_ADDR
+            << " B@0x"  << std::setw(8) << MAT_B_ADDR
             << " C@0x"  << std::setw(8) << MAT_C_ADDR
             << " TMP@0x"<< std::setw(8) << TMP_ADDR
             << std::dec << "\n";

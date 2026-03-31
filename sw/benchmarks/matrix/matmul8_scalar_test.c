@@ -9,7 +9,7 @@ static volatile uint32_t *const COMP_START_MMIO = (volatile uint32_t *)0xFFFF000
 static volatile uint32_t *const COMP_END_MMIO   = (volatile uint32_t *)0xFFFF0008u;
 
 static uint32_t mat_a[MAT_N * MAT_N]   __attribute__((section(".mat_a")));
-static uint32_t mat_bt[MAT_N * MAT_N]  __attribute__((section(".mat_bt")));
+static uint32_t mat_b[MAT_N * MAT_N]   __attribute__((section(".mat_bt")));
 static uint32_t mat_c[MAT_N * MAT_N]   __attribute__((section(".mat_c")));
 
 static void print_u32_hex(uint32_t x) {
@@ -28,7 +28,7 @@ int main(void) {
     for (int j = 0; j < MAT_N; ++j) {
       uint32_t sum = 0;
       for (int k = 0; k < MAT_N; ++k) {
-        sum += mat_a[i * MAT_N + k] * mat_bt[j * MAT_N + k];
+        sum += mat_a[i * MAT_N + k] * mat_b[k * MAT_N + j];
       }
       mat_c[i * MAT_N + j] = sum;
     }

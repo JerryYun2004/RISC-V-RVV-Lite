@@ -1,7 +1,7 @@
 #include <stdint.h>
 
 extern void putchar_uart(char c);
-extern void matmul8_vec(const uint32_t *a, const uint32_t *bt,
+extern void matmul8_vec(const uint32_t *a, const uint32_t *b,
                         uint32_t *c, uint32_t *tmp_prod);
 
 #define MAT_N 8
@@ -11,7 +11,7 @@ static volatile uint32_t *const COMP_START_MMIO = (volatile uint32_t *)0xFFFF000
 static volatile uint32_t *const COMP_END_MMIO   = (volatile uint32_t *)0xFFFF0008u;
 
 static uint32_t mat_a[MAT_N * MAT_N]    __attribute__((section(".mat_a")));
-static uint32_t mat_bt[MAT_N * MAT_N]   __attribute__((section(".mat_bt")));
+static uint32_t mat_b[MAT_N * MAT_N]    __attribute__((section(".mat_bt")));
 static uint32_t mat_c[MAT_N * MAT_N]    __attribute__((section(".mat_c")));
 static uint32_t tmp_prod[MAT_N]         __attribute__((section(".tmp_prod")));
 
@@ -26,7 +26,7 @@ static void print_str(const char *s) {
 
 int main(void) {
   *COMP_START_MMIO = 1u;
-  matmul8_vec(mat_a, mat_bt, mat_c, tmp_prod);
+  matmul8_vec(mat_a, mat_b, mat_c, tmp_prod);
   *COMP_END_MMIO = 1u;
 
   uint32_t total = 0;

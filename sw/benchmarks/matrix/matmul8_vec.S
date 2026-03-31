@@ -6,12 +6,15 @@
 #define LOADFP   0x07
 #define STOREFP  0x27
 
+/* vsetvli rd, rs1, e32,m1,ta,ma  -> vtypei = 0x0D0 */
 #define RVV_VSETVLI(rd, rs1, vtypei) \
   .word (((vtypei) << 20) | ((rs1) << 15) | (7 << 12) | ((rd) << 7) | OPV)
 
+/* vle32.v vd, (rs1) */
 #define RVV_VLE32(vd, rs1) \
   .word ((1 << 25) | ((rs1) << 15) | (6 << 12) | ((vd) << 7) | LOADFP)
 
+/* vse32.v vs3, (rs1) */
 #define RVV_VSE32(vs3, rs1) \
   .word ((1 << 25) | ((rs1) << 15) | (6 << 12) | ((vs3) << 7) | STOREFP)
 
@@ -20,267 +23,111 @@
 #define F6_VADD  0x00
 #define F6_VMUL  0x25
 
+/* opivv: vd = vs2 <op> vs1  (for vadd.vv, order does not matter) */
 #define RVV_OPIVV(f6, vd, vs1, vs2) \
   .word (((f6) << 26) | (1 << 25) | ((vs2) << 20) | ((vs1) << 15) | (F3_OPIVV << 12) | ((vd) << 7) | OPV)
 
+/* opivx: vd = vs2 <op> rs1 */
 #define RVV_OPIVX(f6, vd, rs1, vs2) \
   .word (((f6) << 26) | (1 << 25) | ((vs2) << 20) | ((rs1) << 15) | (F3_OPIVX << 12) | ((vd) << 7) | OPV)
 
-
-
-
-
 /*
- * matmul8_vec(a=a0, bt=a1, c=a2, tmp=a3)
+ * matmul8_vec(a=a0, b=a1, c=a2, tmp=a3)
  *
- * A  is 8x8 row-major.
- * BT is 8x8 row-major, where row j is column j of B.
- * C  is 8x8 row-major.
- * tmp is 8 words used as a scratch reduction buffer.
+ * A   is 8x8 row-major.
+ * B   is 8x8 row-major.
+ * C   is 8x8 row-major.
+ * tmp is unused here, kept only to match the C prototype.
  *
- * Only using vsetvli, vle32.v, vse32.v, vmul.vv
+ * Algorithm kept the same as instructor's suggestion:
+ *   preload all 8 rows of B into v0..v7 once,
+ *   then for each output row i:
+ *     acc = C[i,*]  (initially zeros from memory)
+ *     acc += A[i,0] * B[0,*]
+ *     ...
+ *     acc += A[i,7] * B[7,*]
+ *     store acc to C[i,*]
  */
 
-
 matmul8_vec:
-    addi sp, sp, -28
-    sw   ra, 24(sp)
-    sw   s0, 20(sp)
-    sw   s1, 16(sp)
-    sw   s2, 12(sp)
-    sw   s3,  8(sp)
-    sw   s4,  4(sp)
-    sw   s5,  0(sp)
+    addi sp, sp, -16
+    sw   ra, 12(sp)
+    sw   s0,  8(sp)
+    sw   s1,  4(sp)
+    sw   s2,  0(sp)
 
-    mv   s0, a0              /* base A */
-    mv   s1, a1              /* base BT */
-    mv   s2, a2              /* base C */
-    mv   s3, a3              /* tmp scratch */
+    mv   s0, a0              /* base A  */
+    mv   s1, a1              /* base B  */
+    mv   s2, a2              /* base C  */
 
     li   t0, 8
-    RVV_VSETVLI(5, 5, 0x0D0) /* t0 gets VL, e32,m1,ta,ma */
+    RVV_VSETVLI(5, 5, 0x0D0) /* t0=x5 -> vl=8, e32,m1,ta,ma */
 
-   // block j[1] to j[3]
-    mv   t1, s1
-    RVV_VLE32(4, 6)          /* v4 = BT row 0 */
-    addi t1, t1, 32
-    mv   t2, t1
-    RVV_VLE32(5, 7)          /* v5 = BT row 1 */
-    addi t2, t2, 32
-    mv   t3, t2
-    RVV_VLE32(6, 28)         /* v6 = BT row 2 */
-    addi t3, t3, 32
-    mv   t4, t3
-    RVV_VLE32(7, 29)         /* v7 = BT row 3 */
+    /* Load all 8 rows of B one time: v0..v7 */
+    RVV_VLE32(0, 9)          /* v0 <- B[0,*], rs1=s1=x9   */
+    addi s1, s1, 32
+    RVV_VLE32(1, 9)          /* v1 <- B[1,*] */
+    addi s1, s1, 32
+    RVV_VLE32(2, 9)          /* v2 <- B[2,*] */
+    addi s1, s1, 32
+    RVV_VLE32(3, 9)          /* v3 <- B[3,*] */
+    addi s1, s1, 32
+    RVV_VLE32(4, 9)          /* v4 <- B[4,*] */
+    addi s1, s1, 32
+    RVV_VLE32(5, 9)          /* v5 <- B[5,*] */
+    addi s1, s1, 32
+    RVV_VLE32(6, 9)          /* v6 <- B[6,*] */
+    addi s1, s1, 32
+    RVV_VLE32(7, 9)          /* v7 <- B[7,*] */
 
-    mv   s4, s0              /* A row pointer */
-    mv   s5, s2              /* C row pointer */
-    li   t5, 8               /* row count */
+    li   t0, 8               /* outer loop count: 8 rows */
+
 1:
-    mv   a4, s4
-    RVV_VLE32(1, 14)         /* v1 = A row */
+    /* Load current C row (initially zeros) into accumulator v8 */
+    RVV_VLE32(8, 18)         /* rs1=s2=x18 */
 
-    // C[i][0]
-    RVV_OPIVV(F6_VMUL, 2, 4, 1)
-    mv   a5, s3
-    RVV_VSE32(2, 15)
-    lw   a6,  0(s3)
-    lw   a7,  4(s3)
-    add  a6, a6, a7
-    lw   a7,  8(s3)
-    add  a6, a6, a7
-    lw   a7, 12(s3)
-    add  a6, a6, a7
-    lw   a7, 16(s3)
-    add  a6, a6, a7
-    lw   a7, 20(s3)
-    add  a6, a6, a7
-    lw   a7, 24(s3)
-    add  a6, a6, a7
-    lw   a7, 28(s3)
-    add  a6, a6, a7
-    sw   a6, 0(s5)
+    lw      t1,  0(s0)
+    RVV_OPIVX(F6_VMUL, 9, 6, 0)  /* v9 = v0 * t1,  t1=x6 */
+    RVV_OPIVV(F6_VADD, 8, 9, 8)  /* v8 = v8 + v9 */
 
-    // C[i][1]
-    RVV_OPIVV(F6_VMUL, 2, 5, 1)
-    mv   a5, s3
-    RVV_VSE32(2, 15)
-    lw   a6,  0(s3)
-    lw   a7,  4(s3)
-    add  a6, a6, a7
-    lw   a7,  8(s3)
-    add  a6, a6, a7
-    lw   a7, 12(s3)
-    add  a6, a6, a7
-    lw   a7, 16(s3)
-    add  a6, a6, a7
-    lw   a7, 20(s3)
-    add  a6, a6, a7
-    lw   a7, 24(s3)
-    add  a6, a6, a7
-    lw   a7, 28(s3)
-    add  a6, a6, a7
-    sw   a6, 4(s5)
+    lw      t1,  4(s0)
+    RVV_OPIVX(F6_VMUL, 9, 6, 1)  /* v9 = v1 * t1 */
+    RVV_OPIVV(F6_VADD, 8, 9, 8)
 
-    // C[i][2]
-    RVV_OPIVV(F6_VMUL, 2, 6, 1)
-    mv   a5, s3
-    RVV_VSE32(2, 15)
-    lw   a6,  0(s3)
-    lw   a7,  4(s3)
-    add  a6, a6, a7
-    lw   a7,  8(s3)
-    add  a6, a6, a7
-    lw   a7, 12(s3)
-    add  a6, a6, a7
-    lw   a7, 16(s3)
-    add  a6, a6, a7
-    lw   a7, 20(s3)
-    add  a6, a6, a7
-    lw   a7, 24(s3)
-    add  a6, a6, a7
-    lw   a7, 28(s3)
-    add  a6, a6, a7
-    sw   a6, 8(s5)
+    lw      t1,  8(s0)
+    RVV_OPIVX(F6_VMUL, 9, 6, 2)  /* v9 = v2 * t1 */
+    RVV_OPIVV(F6_VADD, 8, 9, 8)
 
-    // C[i][3]
-    RVV_OPIVV(F6_VMUL, 2, 7, 1)
-    mv   a5, s3
-    RVV_VSE32(2, 15)
-    lw   a6,  0(s3)
-    lw   a7,  4(s3)
-    add  a6, a6, a7
-    lw   a7,  8(s3)
-    add  a6, a6, a7
-    lw   a7, 12(s3)
-    add  a6, a6, a7
-    lw   a7, 16(s3)
-    add  a6, a6, a7
-    lw   a7, 20(s3)
-    add  a6, a6, a7
-    lw   a7, 24(s3)
-    add  a6, a6, a7
-    lw   a7, 28(s3)
-    add  a6, a6, a7
-    sw   a6, 12(s5)
+    lw      t1, 12(s0)
+    RVV_OPIVX(F6_VMUL, 9, 6, 3)  /* v9 = v3 * t1 */
+    RVV_OPIVV(F6_VADD, 8, 9, 8)
 
-    addi s4, s4, 32
-    addi s5, s5, 32
-    addi t5, t5, -1
-    bnez t5, 1b
+    lw      t1, 16(s0)
+    RVV_OPIVX(F6_VMUL, 9, 6, 4)  /* v9 = v4 * t1 */
+    RVV_OPIVV(F6_VADD, 8, 9, 8)
 
-    // block j[4] to j[7]
-    addi t1, s1, 128
-    mv   t2, t1
-    RVV_VLE32(4, 7)          //v4 = BT row 4 
-    addi t2, t2, 32
-    mv   t3, t2
-    RVV_VLE32(5, 28)         // v5 = BT row 5
-    addi t3, t3, 32
-    mv   t4, t3
-    RVV_VLE32(6, 29)         // v6 = BT row 6
-    addi t4, t4, 32
-    mv   t5, t4
-    RVV_VLE32(7, 30)         // v7 = BT row 7
+    lw      t1, 20(s0)
+    RVV_OPIVX(F6_VMUL, 9, 6, 5)  /* v9 = v5 * t1 */
+    RVV_OPIVV(F6_VADD, 8, 9, 8)
 
-    mv   s4, s0
-    addi s5, s2, 16          // column offset 4
-    li   t6, 8
-2:
-    mv   a4, s4
-    RVV_VLE32(1, 14)
+    lw      t1, 24(s0)
+    RVV_OPIVX(F6_VMUL, 9, 6, 6)  /* v9 = v6 * t1 */
+    RVV_OPIVV(F6_VADD, 8, 9, 8)
 
-    RVV_OPIVV(F6_VMUL, 2, 4, 1)
-    mv   a5, s3
-    RVV_VSE32(2, 15)
-    lw   a6,  0(s3)
-    lw   a7,  4(s3)
-    add  a6, a6, a7
-    lw   a7,  8(s3)
-    add  a6, a6, a7
-    lw   a7, 12(s3)
-    add  a6, a6, a7
-    lw   a7, 16(s3)
-    add  a6, a6, a7
-    lw   a7, 20(s3)
-    add  a6, a6, a7
-    lw   a7, 24(s3)
-    add  a6, a6, a7
-    lw   a7, 28(s3)
-    add  a6, a6, a7
-    sw   a6, 0(s5)
+    lw      t1, 28(s0)
+    RVV_OPIVX(F6_VMUL, 9, 6, 7)  /* v9 = v7 * t1 */
+    RVV_OPIVV(F6_VADD, 8, 9, 8)
 
-    RVV_OPIVV(F6_VMUL, 2, 5, 1)
-    mv   a5, s3
-    RVV_VSE32(2, 15)
-    lw   a6,  0(s3)
-    lw   a7,  4(s3)
-    add  a6, a6, a7
-    lw   a7,  8(s3)
-    add  a6, a6, a7
-    lw   a7, 12(s3)
-    add  a6, a6, a7
-    lw   a7, 16(s3)
-    add  a6, a6, a7
-    lw   a7, 20(s3)
-    add  a6, a6, a7
-    lw   a7, 24(s3)
-    add  a6, a6, a7
-    lw   a7, 28(s3)
-    add  a6, a6, a7
-    sw   a6, 4(s5)
+    RVV_VSE32(8, 18)         /* store C[i,*] */
 
-    RVV_OPIVV(F6_VMUL, 2, 6, 1)
-    mv   a5, s3
-    RVV_VSE32(2, 15)
-    lw   a6,  0(s3)
-    lw   a7,  4(s3)
-    add  a6, a6, a7
-    lw   a7,  8(s3)
-    add  a6, a6, a7
-    lw   a7, 12(s3)
-    add  a6, a6, a7
-    lw   a7, 16(s3)
-    add  a6, a6, a7
-    lw   a7, 20(s3)
-    add  a6, a6, a7
-    lw   a7, 24(s3)
-    add  a6, a6, a7
-    lw   a7, 28(s3)
-    add  a6, a6, a7
-    sw   a6, 8(s5)
+    addi    s0, s0, 32       /* next row of A */
+    addi    s2, s2, 32       /* next row of C */
+    addi    t0, t0, -1
+    bnez    t0, 1b
 
-    RVV_OPIVV(F6_VMUL, 2, 7, 1)
-    mv   a5, s3
-    RVV_VSE32(2, 15)
-    lw   a6,  0(s3)
-    lw   a7,  4(s3)
-    add  a6, a6, a7
-    lw   a7,  8(s3)
-    add  a6, a6, a7
-    lw   a7, 12(s3)
-    add  a6, a6, a7
-    lw   a7, 16(s3)
-    add  a6, a6, a7
-    lw   a7, 20(s3)
-    add  a6, a6, a7
-    lw   a7, 24(s3)
-    add  a6, a6, a7
-    lw   a7, 28(s3)
-    add  a6, a6, a7
-    sw   a6, 12(s5)
-
-    addi s4, s4, 32
-    addi s5, s5, 32
-    addi t6, t6, -1
-    bnez t6, 2b
-
-    lw   ra, 24(sp)
-    lw   s0, 20(sp)
-    lw   s1, 16(sp)
-    lw   s2, 12(sp)
-    lw   s3,  8(sp)
-    lw   s4,  4(sp)
-    lw   s5,  0(sp)
-    addi sp, sp, 28
+    lw   ra, 12(sp)
+    lw   s0,  8(sp)
+    lw   s1,  4(sp)
+    lw   s2,  0(sp)
+    addi sp, sp, 16
     ret

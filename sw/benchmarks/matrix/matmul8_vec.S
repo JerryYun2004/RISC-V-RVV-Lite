@@ -86,37 +86,61 @@ matmul8_vec:
     /* Load current C row (initially zeros) into accumulator v8 */
     RVV_VLE32(8, 18)         /* rs1=s2=x18 */
 
+    /*
+     * BRAM-style VRF workaround:
+     * No read-during-write forwarding is available, so avoid issuing a
+     * consumer vector instruction immediately after a producer that writes
+     * the same vector register. Insert one scalar bubble (nop) between
+     * vmul->vadd on v9 and between vadd->later consumers of v8.
+     */
+
     lw      t1,  0(s0)
     RVV_OPIVX(F6_VMUL, 9, 6, 0)  /* v9 = v0 * t1,  t1=x6 */
+    nop
     RVV_OPIVV(F6_VADD, 8, 9, 8)  /* v8 = v8 + v9 */
+    nop
 
     lw      t1,  4(s0)
     RVV_OPIVX(F6_VMUL, 9, 6, 1)  /* v9 = v1 * t1 */
+    nop
     RVV_OPIVV(F6_VADD, 8, 9, 8)
+    nop
 
     lw      t1,  8(s0)
     RVV_OPIVX(F6_VMUL, 9, 6, 2)  /* v9 = v2 * t1 */
+    nop
     RVV_OPIVV(F6_VADD, 8, 9, 8)
+    nop
 
     lw      t1, 12(s0)
     RVV_OPIVX(F6_VMUL, 9, 6, 3)  /* v9 = v3 * t1 */
+    nop
     RVV_OPIVV(F6_VADD, 8, 9, 8)
+    nop
 
     lw      t1, 16(s0)
     RVV_OPIVX(F6_VMUL, 9, 6, 4)  /* v9 = v4 * t1 */
+    nop
     RVV_OPIVV(F6_VADD, 8, 9, 8)
+    nop
 
     lw      t1, 20(s0)
     RVV_OPIVX(F6_VMUL, 9, 6, 5)  /* v9 = v5 * t1 */
+    nop
     RVV_OPIVV(F6_VADD, 8, 9, 8)
+    nop
 
     lw      t1, 24(s0)
     RVV_OPIVX(F6_VMUL, 9, 6, 6)  /* v9 = v6 * t1 */
+    nop
     RVV_OPIVV(F6_VADD, 8, 9, 8)
+    nop
 
     lw      t1, 28(s0)
     RVV_OPIVX(F6_VMUL, 9, 6, 7)  /* v9 = v7 * t1 */
+    nop
     RVV_OPIVV(F6_VADD, 8, 9, 8)
+    nop
 
     RVV_VSE32(8, 18)         /* store C[i,*] */
 

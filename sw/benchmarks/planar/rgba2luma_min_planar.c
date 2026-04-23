@@ -16,11 +16,12 @@ static void print_str(const char *s) {
 }
 
 #define NPIX 1000000u
+#define NWORDS (NPIX / 4u)
 
-static uint32_t in_r[NPIX] __attribute__((section(".in_r")));
-static uint32_t in_g[NPIX] __attribute__((section(".in_g")));
-static uint32_t in_b[NPIX] __attribute__((section(".in_b")));
-static uint32_t out_luma32[NPIX] __attribute__((section(".out_luma32")));
+static uint32_t in_r_packed[NWORDS] __attribute__((section(".in_r")));
+static uint32_t in_g_packed[NWORDS] __attribute__((section(".in_g")));
+static uint32_t in_b_packed[NWORDS] __attribute__((section(".in_b")));
+static uint32_t out_luma32[NPIX]    __attribute__((section(".out_luma32")));
 
 static inline uint32_t rgb2luma_scalar_u32(uint32_t r, uint32_t g, uint32_t b) {
   r &= 0xFFu;
@@ -31,20 +32,26 @@ static inline uint32_t rgb2luma_scalar_u32(uint32_t r, uint32_t g, uint32_t b) {
 
 int main(void) {
   *PERF_START_MMIO = 1u;
-  for (uint32_t i = 0; i < NPIX; i++) {
-    out_luma32[i] = rgb2luma_scalar_u32(in_r[i], in_g[i], in_b[i]);
+  for (uint32_t w = 0; w < NWORDS; ++w) {
+    uint32_t rp = in_r_packed[w];
+    uint32_t gp = in_g_packed[w];
+    uint32_t bp = in_b_packed[w];
+
+    out_luma32[4u*w + 0u] = rgb2luma_scalar_u32((rp >> 0),  (gp >> 0),  (bp >> 0));
+    out_luma32[4u*w + 1u] = rgb2luma_scalar_u32((rp >> 8),  (gp >> 8),  (bp >> 8));
+    out_luma32[4u*w + 2u] = rgb2luma_scalar_u32((rp >> 16), (gp >> 16), (bp >> 16));
+    out_luma32[4u*w + 3u] = rgb2luma_scalar_u32((rp >> 24), (gp >> 24), (bp >> 24));
   }
   *PERF_END_MMIO = 1u;
 
   uint32_t sum = 0;
   for (uint32_t i = 0; i < NPIX; i++) sum += (out_luma32[i] & 0xFFu);
 
-  print_str("[rgb2luma_scalar_planar] sum=");
+  print_str("[rgb2luma_scalar_planar_packed] sum=");
   print_u32_hex(sum);
   print_str("\n");
 
   *DONE_MMIO = sum;
   for (;;) {}
-
   return 0;
 }

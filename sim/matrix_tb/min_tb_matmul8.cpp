@@ -96,14 +96,27 @@ static uint32_t golden_c[MAT_N][MAT_N];
 static uint32_t golden_total = 0;
 static uint32_t golden_diag  = 0;
 
+static uint32_t next_lcg(uint32_t& state) {
+  state = state * 1664525u + 1013904223u;
+  return state;
+}
+
 static void preload_matmul8_inputs(void) {
   uint32_t a[MAT_N][MAT_N];
   uint32_t b[MAT_N][MAT_N];
 
+  /*
+   * Use deterministic pseudo-random non-zero values instead of simple formulae.
+   * The compiler cannot see these values because they are injected by the
+   * testbench before main() runs. Keeping the values small avoids overflow in
+   * the 8-term dot products while still forcing real loads/multiply-adds.
+   */
+  uint32_t state_a = 0x1234abcdU;
+  uint32_t state_b = 0x9e3779b9U;
   for (uint32_t i = 0; i < MAT_N; ++i) {
     for (uint32_t k = 0; k < MAT_N; ++k) {
-      a[i][k] = 1u + i + 2u * k;
-      b[i][k] = 3u + 3u * i + k;
+      a[i][k] = 1u + ((next_lcg(state_a) >> 16) & 0x1Fu);  // 1..32
+      b[i][k] = 1u + ((next_lcg(state_b) >> 17) & 0x1Fu);  // 1..32
     }
   }
 
@@ -138,7 +151,7 @@ static void preload_matmul8_inputs(void) {
     data_store_u32(TMP_ADDR + 4u * i, 0, 0xFu);
   }
 
-  std::cout << "[TB] Preloaded matmul8 inputs"
+  std::cout << "[TB] Preloaded matmul8 pseudo-random inputs"
             << " A@0x"  << std::hex << std::setw(8) << std::setfill('0') << MAT_A_ADDR
             << " B@0x"  << std::setw(8) << MAT_B_ADDR
             << " C@0x"  << std::setw(8) << MAT_C_ADDR

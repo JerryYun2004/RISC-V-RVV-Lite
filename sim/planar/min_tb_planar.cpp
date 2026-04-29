@@ -32,31 +32,38 @@ static vluint64_t main_time = 0;
 double sc_time_stamp() { return static_cast<double>(main_time); }
 
 // -----------------------------
-// Address map (single low-memory map for this test)
+// Address map (single low-memory map for this benchmark)
 // -----------------------------
 static constexpr uint32_t IMEM_BASE = 0x00000000u;
 static constexpr uint32_t DMEM_BASE = 0x00000000u;
 
-// -----------------------------
-// Fixed planar benchmark layout (must match link_planar.ld)
-// -----------------------------
-static constexpr uint32_t PLANAR_NPIX = 1000000u;
-static constexpr uint32_t IN_R_ADDR   = 0x00100000u;
-static constexpr uint32_t IN_G_ADDR   = 0x00500000u;
-static constexpr uint32_t IN_B_ADDR   = 0x00900000u;
-static constexpr uint32_t OUT_Y_ADDR  = 0x00D00000u;
+// Must match the planar linker script sections.
+static constexpr uint32_t PLANAR_NPIX   = 1000000u;
+static constexpr uint32_t PLANAR_NWORDS = PLANAR_NPIX / 4u;
+static constexpr uint32_t VLMAX_WORDS   = 8u;
+static constexpr uint32_t IN_R_ADDR     = 0x00100000u;
+static constexpr uint32_t IN_G_ADDR     = 0x00500000u;
+static constexpr uint32_t IN_B_ADDR     = 0x00900000u;
+static constexpr uint32_t OUT_Y_ADDR    = 0x00D00000u;
 
-// -----------------------------
-// Simple memory model
-// -----------------------------
-static constexpr uint32_t IMEM_BYTES = 32 * 1024 * 1024;  // 32 MB
-static constexpr uint32_t DMEM_BYTES = 32 * 1024 * 1024;  // 32 MB
+static constexpr uint32_t IMEM_BYTES = 32 * 1024 * 1024;
+static constexpr uint32_t DMEM_BYTES = 32 * 1024 * 1024;
 static std::vector<uint8_t> imem(IMEM_BYTES, 0);
 static std::vector<uint8_t> dmem(DMEM_BYTES, 0);
+static std::vector<uint32_t> golden_luma(PLANAR_NPIX, 0);
+static uint32_t golden_sum = 0;
 
 static inline bool imem_translate(uint32_t addr, uint32_t& off) {
   if (addr >= IMEM_BASE && addr < (IMEM_BASE + IMEM_BYTES)) {
     off = addr - IMEM_BASE;
+    return true;
+  }
+  return false;
+}
+
+static inline bool dmem_translate(uint32_t addr, uint32_t& off) {
+  if (addr >= DMEM_BASE && addr < (DMEM_BASE + DMEM_BYTES)) {
+    off = addr - DMEM_BASE;
     return true;
   }
   return false;
@@ -73,28 +80,14 @@ static inline uint32_t load_le_u32(const std::vector<uint8_t>& mem, uint32_t off
 static inline void store_le_u32(std::vector<uint8_t>& mem, uint32_t off, uint32_t wdata, uint8_t be) {
   if (off + 3u >= mem.size()) return;
   for (int i = 0; i < 4; i++) {
-    if (be & (1u << i)) {
-      mem[off + (uint32_t)i] = (uint8_t)((wdata >> (8 * i)) & 0xFFu);
-    }
+    if (be & (1u << i)) mem[off + (uint32_t)i] = (uint8_t)((wdata >> (8 * i)) & 0xFFu);
   }
-}
-
-static inline bool dmem_translate(uint32_t addr, uint32_t& idx) {
-  if (addr >= DMEM_BASE && addr < (DMEM_BASE + DMEM_BYTES)) {
-    idx = addr - DMEM_BASE;
-    return true;
-  }
-  return false;
 }
 
 static inline uint32_t data_load_u32(uint32_t addr) {
   uint32_t off = 0;
-  if (addr < IMEM_BYTES && imem_translate(addr, off)) {
-    return load_le_u32(imem, off);
-  }
-  if (dmem_translate(addr, off)) {
-    return load_le_u32(dmem, off);
-  }
+  if (addr < IMEM_BYTES && imem_translate(addr, off)) return load_le_u32(imem, off);
+  if (dmem_translate(addr, off)) return load_le_u32(dmem, off);
   return 0;
 }
 
@@ -104,27 +97,110 @@ static inline void data_store_u32(uint32_t addr, uint32_t wdata, uint8_t be) {
     store_le_u32(imem, off, wdata, be);
     return;
   }
-  if (dmem_translate(addr, off)) {
-    store_le_u32(dmem, off, wdata, be);
-  }
+  if (dmem_translate(addr, off)) store_le_u32(dmem, off, wdata, be);
 }
 
-static void preload_planar_rgb_inputs(void) {
-  for (uint32_t i = 0; i < PLANAR_NPIX; i++) {
-    const uint32_t rr = (i * 3u) & 0xFFu;
-    const uint32_t gg = (i * 5u) & 0xFFu;
-    const uint32_t bb = (i * 7u) & 0xFFu;
-    data_store_u32(IN_R_ADDR + 4u * i, rr, 0xFu);
-    data_store_u32(IN_G_ADDR + 4u * i, gg, 0xFu);
-    data_store_u32(IN_B_ADDR + 4u * i, bb, 0xFu);
+static uint32_t next_lcg(uint32_t& state) {
+  state = state * 1664525u + 1013904223u;
+  return state;
+}
+
+static inline uint32_t rgb2luma_ref(uint32_t r, uint32_t g, uint32_t b) {
+  r &= 0xFFu;
+  g &= 0xFFu;
+  b &= 0xFFu;
+  return ((77u * r + 150u * g + 29u * b) >> 8) & 0xFFu;
+}
+
+static void preload_planar_packed_inputs(void) {
+  uint32_t state = 0x6c8e9cf5u;
+  golden_sum = 0;
+
+  // Fill all output words with zero before the benchmark runs.
+  for (uint32_t i = 0; i < PLANAR_NPIX; ++i) {
+    data_store_u32(OUT_Y_ADDR + 4u * i, 0u, 0xFu);
   }
 
-  std::cout << "[TB] Preloaded planar RGB inputs: NPIX=" << PLANAR_NPIX
+  // Preload packed R/G/B planes.  Each 32-bit word holds four 8-bit samples.
+  for (uint32_t w = 0; w < PLANAR_NWORDS; ++w) {
+    uint32_t rp = 0u;
+    uint32_t gp = 0u;
+    uint32_t bp = 0u;
+
+    for (uint32_t byte = 0; byte < 4u; ++byte) {
+      const uint32_t rnd = next_lcg(state);
+      const uint32_t r = (rnd >>  0) & 0xFFu;
+      const uint32_t g = (rnd >>  8) & 0xFFu;
+      const uint32_t b = (rnd >> 16) & 0xFFu;
+      rp |= r << (8u * byte);
+      gp |= g << (8u * byte);
+      bp |= b << (8u * byte);
+    }
+
+    data_store_u32(IN_R_ADDR + 4u * w, rp, 0xFu);
+    data_store_u32(IN_G_ADDR + 4u * w, gp, 0xFu);
+    data_store_u32(IN_B_ADDR + 4u * w, bp, 0xFu);
+  }
+
+  // Build the expected output in the same stripmine layout used by the vector assembly:
+  // for each chunk of up to 8 packed words, byte0 lanes, then byte1, byte2, byte3.
+  uint32_t out_idx = 0u;
+  for (uint32_t base = 0u; base < PLANAR_NWORDS; base += VLMAX_WORDS) {
+    const uint32_t vl = std::min(VLMAX_WORDS, PLANAR_NWORDS - base);
+    for (uint32_t byte = 0u; byte < 4u; ++byte) {
+      const uint32_t sh = 8u * byte;
+      for (uint32_t lane = 0u; lane < vl; ++lane) {
+        const uint32_t rp = data_load_u32(IN_R_ADDR + 4u * (base + lane));
+        const uint32_t gp = data_load_u32(IN_G_ADDR + 4u * (base + lane));
+        const uint32_t bp = data_load_u32(IN_B_ADDR + 4u * (base + lane));
+        const uint32_t y = rgb2luma_ref(rp >> sh, gp >> sh, bp >> sh);
+        golden_luma[out_idx++] = y;
+        golden_sum += y;
+      }
+    }
+  }
+
+  std::cout << "[TB] Preloaded packed-planar pseudo-random RGB inputs: NPIX=" << PLANAR_NPIX
+            << " NWORDS=" << PLANAR_NWORDS
             << " R@0x" << std::hex << std::setw(8) << std::setfill('0') << IN_R_ADDR
             << " G@0x" << std::setw(8) << IN_G_ADDR
             << " B@0x" << std::setw(8) << IN_B_ADDR
             << " OUT@0x" << std::setw(8) << OUT_Y_ADDR
+            << " golden_sum=0x" << std::setw(8) << golden_sum
             << std::dec << "\n";
+}
+
+static void check_planar_packed_outputs(uint32_t done_value) {
+  bool ok = true;
+  uint32_t got_sum = 0u;
+  uint32_t mismatches = 0u;
+
+  for (uint32_t i = 0; i < PLANAR_NPIX; ++i) {
+    const uint32_t got = data_load_u32(OUT_Y_ADDR + 4u * i) & 0xFFu;
+    got_sum += got;
+    if (got != golden_luma[i]) {
+      ok = false;
+      if (mismatches < 16u) {
+        std::printf("[TB] MISMATCH Y[%u]: got=0x%08x exp=0x%08x\n", i, got, golden_luma[i]);
+      }
+      ++mismatches;
+    }
+  }
+
+  if (mismatches > 16u) {
+    std::printf("[TB] ... plus %u additional mismatches\n", mismatches - 16u);
+  }
+  if (done_value != golden_sum) {
+    ok = false;
+    std::printf("[TB] DONE mismatch: got=0x%08x exp=0x%08x\n", done_value, golden_sum);
+  }
+  if (got_sum != golden_sum) {
+    ok = false;
+    std::printf("[TB] checksum mismatch from output memory: got=0x%08x exp=0x%08x\n", got_sum, golden_sum);
+  }
+
+  std::cout << (ok ? "[TB] planar packed rgba2luma output check PASS\n"
+                   : "[TB] planar packed rgba2luma output check FAIL\n");
 }
 
 static size_t load_objcopy_verilog_hex_bytes(const std::string& path,
@@ -148,15 +224,9 @@ static size_t load_objcopy_verilog_hex_bytes(const std::string& path,
     if (tok[0] == '@') {
       addr = hex_to_u32(tok.substr(1));
       uint32_t off = 0;
-      if (imem_translate(addr, off)) {
-        tgt = Target::IMEM;
-        addr = off;
-      } else if (dmem_translate(addr, off)) {
-        tgt = Target::DMEM;
-        addr = off;
-      } else {
-        tgt = Target::NONE;
-      }
+      if (imem_translate(addr, off)) { tgt = Target::IMEM; addr = off; }
+      else if (dmem_translate(addr, off)) { tgt = Target::DMEM; addr = off; }
+      else { tgt = Target::NONE; }
       continue;
     }
 
@@ -206,8 +276,8 @@ int main(int argc, char** argv) {
   imem.assign(IMEM_BYTES, 0);
   dmem.assign(DMEM_BYTES, 0);
   size_t loaded = load_objcopy_verilog_hex_bytes(hex_path, imem, dmem);
-  std::cout << "[TB] Loaded " << hex_path << " into IMEM (bytes=" << loaded << ")\n";
-  preload_planar_rgb_inputs();
+  std::cout << "[TB] Loaded " << hex_path << " into memory (bytes=" << loaded << ")\n";
+  preload_planar_packed_inputs();
 
   Vcve2_top* dut = new Vcve2_top();
 
@@ -264,7 +334,6 @@ int main(int argc, char** argv) {
     if (if_resp_due) {
       uint32_t off = 0;
       if (imem_translate(if_resp_addr, off)) if_insn = load_le_u32(imem, off);
-      else if_insn = 0;
       dut->instr_rdata_i = if_insn;
     } else {
       dut->instr_rdata_i = 0;
@@ -274,11 +343,7 @@ int main(int argc, char** argv) {
     dut->data_err_i = 0;
     uint32_t d_rdata = 0;
     if (d_resp_due) {
-      if (d_resp_is_write) {
-        d_rdata = 0;
-      } else {
-        d_rdata = data_load_u32(d_resp_addr);
-      }
+      d_rdata = d_resp_is_write ? 0 : data_load_u32(d_resp_addr);
       dut->data_rdata_i = d_rdata;
     } else {
       dut->data_rdata_i = 0;
@@ -305,7 +370,6 @@ int main(int argc, char** argv) {
 
     bool if_resp_due_next = false;
     uint32_t if_resp_addr_next = 0;
-
     bool d_resp_due_next = false;
     uint32_t d_resp_addr_next = 0;
     bool d_resp_is_write_next = false;
@@ -378,7 +442,6 @@ int main(int argc, char** argv) {
 
     if_resp_due = if_resp_due_next;
     if_resp_addr = if_resp_addr_next;
-
     d_resp_due = d_resp_due_next;
     d_resp_addr = d_resp_addr_next;
     d_resp_is_write = d_resp_is_write_next;
@@ -391,18 +454,20 @@ int main(int argc, char** argv) {
     }
   }
 
-  if (perf_start_seen) {
-    std::cout << "[TB] PERF_START seen at cyc=" << perf_start_cycle << "\n";
-  }
-  if (perf_end_seen) {
-    std::cout << "[TB] PERF_END   seen at cyc=" << perf_end_cycle << "\n";
-  }
+  if (perf_start_seen) std::cout << "[TB] PERF_START seen at cyc=" << perf_start_cycle << "\n";
+  if (perf_end_seen) std::cout << "[TB] PERF_END   seen at cyc=" << perf_end_cycle << "\n";
   if (perf_start_seen && perf_end_seen && perf_end_cycle >= perf_start_cycle) {
     std::cout << "[TB] KERNEL_CYCLES=" << (perf_end_cycle - perf_start_cycle) << "\n";
+  }
+
+  if (done_seen) {
+    check_planar_packed_outputs(done_value);
+  } else {
+    std::cout << "[TB] ERROR: DONE was not observed before max_cycles\n";
   }
 
   std::cout << "[TB] Finished\n";
   dut->final();
   delete dut;
-  return 0;
+  return done_seen ? 0 : 1;
 }

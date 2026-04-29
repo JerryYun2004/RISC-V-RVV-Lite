@@ -4,8 +4,8 @@
 
 /* ============================================================
  * rgba2luma_vec(in=a0, out=a1, n=a2)
- *   in : uint32_t pixels (0xAABBGGRR)
- *   out: uint32_t luma (one 32-bit per pixel, low 8 bits used)
+ *   in : volatile uint32_t pixels (0xAABBGGRR), preloaded by TB
+ *   out: volatile uint32_t luma (one 32-bit per pixel, low 8 bits used)
  *   n  : number of pixels
  *
  * Requires RVV standard encodings in hardware.

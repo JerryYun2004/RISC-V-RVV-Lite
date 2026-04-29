@@ -131,6 +131,94 @@ static size_t load_objcopy_verilog_hex_bytes(const std::string& path,
   return written;
 }
 
+// -----------------------------
+// Packed rgba2luma benchmark preload/check
+// -----------------------------
+static constexpr uint32_t NPIX          = 10000u;
+static constexpr uint32_t RGBA_IN_ADDR  = 0x00010000u;
+static constexpr uint32_t LUMA_OUT_ADDR = 0x00020000u;
+static uint32_t golden_luma[NPIX];
+static uint32_t golden_sum = 0;
+
+static inline uint32_t data_load_u32(uint32_t addr) {
+  uint32_t idx = 0;
+  if (dmem_translate(addr, idx)) return load_le_u32(dmem, idx);
+  return 0;
+}
+
+static inline void data_store_u32(uint32_t addr, uint32_t wdata, uint8_t be) {
+  uint32_t idx = 0;
+  if (dmem_translate(addr, idx)) store_le_u32(dmem, idx, wdata, be);
+}
+
+static uint32_t next_lcg(uint32_t& state) {
+  state = state * 1664525u + 1013904223u;
+  return state;
+}
+
+static inline uint32_t rgba2luma_ref(uint32_t p) {
+  const uint32_t r = (p >> 0)  & 0xFFu;
+  const uint32_t g = (p >> 8)  & 0xFFu;
+  const uint32_t b = (p >> 16) & 0xFFu;
+  return ((77u * r + 150u * g + 29u * b) >> 8) & 0xFFu;
+}
+
+static void preload_rgba2luma_inputs(void) {
+  uint32_t state = 0x5eed1234u;
+  golden_sum = 0;
+
+  for (uint32_t i = 0; i < NPIX; ++i) {
+    const uint32_t rnd = next_lcg(state);
+    const uint32_t r = (rnd >>  0) & 0xFFu;
+    const uint32_t g = (rnd >>  8) & 0xFFu;
+    const uint32_t b = (rnd >> 16) & 0xFFu;
+    const uint32_t a = 0xAAu;
+    const uint32_t pixel = (a << 24) | (b << 16) | (g << 8) | r;
+    const uint32_t y = rgba2luma_ref(pixel);
+
+    golden_luma[i] = y;
+    golden_sum += y;
+    data_store_u32(RGBA_IN_ADDR + 4u * i, pixel, 0xFu);
+    data_store_u32(LUMA_OUT_ADDR + 4u * i, 0u, 0xFu);
+  }
+
+  std::cout << "[TB] Preloaded packed rgba2luma pseudo-random input"
+            << " NPIX=" << std::dec << NPIX
+            << " IN@0x" << std::hex << std::setw(8) << std::setfill('0') << RGBA_IN_ADDR
+            << " OUT@0x" << std::setw(8) << LUMA_OUT_ADDR
+            << " golden_sum=0x" << std::setw(8) << golden_sum
+            << std::dec << "\n";
+}
+
+static void check_rgba2luma_outputs(uint32_t done_value) {
+  bool ok = true;
+  uint32_t got_sum = 0;
+  uint32_t mismatch_count = 0;
+  for (uint32_t i = 0; i < NPIX; ++i) {
+    const uint32_t got = data_load_u32(LUMA_OUT_ADDR + 4u * i) & 0xFFu;
+    got_sum += got;
+    if (got != golden_luma[i]) {
+      ok = false;
+      if (mismatch_count < 20u) {
+        std::printf("[TB] MISMATCH Y[%u]: got=0x%08x exp=0x%08x\n", i, got, golden_luma[i]);
+      }
+      mismatch_count++;
+    }
+  }
+  if (mismatch_count > 20u) {
+    std::printf("[TB] ... %u additional output mismatches suppressed\n", mismatch_count - 20u);
+  }
+  if (done_value != golden_sum) {
+    ok = false;
+    std::printf("[TB] DONE mismatch: got=0x%08x exp=0x%08x\n", done_value, golden_sum);
+  }
+  if (got_sum != golden_sum) {
+    ok = false;
+    std::printf("[TB] checksum mismatch from output memory: got=0x%08x exp=0x%08x\n", got_sum, golden_sum);
+  }
+  std::cout << (ok ? "[TB] rgba2luma output check PASS\n" : "[TB] rgba2luma output check FAIL\n");
+}
+
 int main(int argc, char** argv) {
   Verilated::commandArgs(argc, argv);
 
@@ -141,8 +229,8 @@ int main(int argc, char** argv) {
   }
 
   std::string hex_path = argv[1];
-  uint64_t max_cycles = 200000;
-  uint64_t print_every = 20000;
+  uint64_t max_cycles = 20000000;
+  uint64_t print_every = 500000;
   bool trace_if = false;
   bool trace_d = false;
 
@@ -166,6 +254,7 @@ int main(int argc, char** argv) {
   dmem.assign(DMEM_BYTES, 0);
   size_t loaded = load_objcopy_verilog_hex_bytes(hex_path, imem, dmem);
   std::cout << "[TB] Loaded " << hex_path << " into IMEM (bytes=" << loaded << ")\n";
+  preload_rgba2luma_inputs();
 
   Vcve2_top* dut = new Vcve2_top();
 
@@ -362,6 +451,8 @@ int main(int argc, char** argv) {
   if (perf_start_seen && perf_end_seen && perf_end_cycle >= perf_start_cycle) {
     std::cout << "[TB] KERNEL_CYCLES=" << (perf_end_cycle - perf_start_cycle) << "\n";
   }
+
+  if (done_seen) check_rgba2luma_outputs(done_value);
 
   std::cout << "[TB] Finished\n";
   dut->final();

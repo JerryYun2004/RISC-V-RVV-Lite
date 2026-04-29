@@ -36,13 +36,16 @@
  *
  * A   is 8x8 row-major.
  * B   is 8x8 row-major.
- * C   is 8x8 row-major.
+ * C   is 8x8 row-major and is preloaded to zero by the testbench.
  * tmp is unused here, kept only to match the C prototype.
  *
- * Algorithm kept the same as instructor's suggestion:
+ * Mathematical workload matches the scalar benchmark:
+ *   C[i,j] = C[i,j] + sum_k A[i,k] * B[k,j]
+ *
+ * Implementation:
  *   preload all 8 rows of B into v0..v7 once,
  *   then for each output row i:
- *     acc = C[i,*]  (initially zeros from memory)
+ *     acc = C[i,*]
  *     acc += A[i,0] * B[0,*]
  *     ...
  *     acc += A[i,7] * B[7,*]
@@ -83,7 +86,7 @@ matmul8_vec:
     li   t0, 8               /* outer loop count: 8 rows */
 
 1:
-    /* Load current C row (initially zeros) into accumulator v8 */
+    /* Load current C row into accumulator v8. C is preloaded to zero. */
     RVV_VLE32(8, 18)         /* rs1=s2=x18 */
 
     /*

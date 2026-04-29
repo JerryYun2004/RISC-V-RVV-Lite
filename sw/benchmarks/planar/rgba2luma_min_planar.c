@@ -49,30 +49,29 @@ int main(void) {
    * Match rgba2luma_vec_planar_packed_loop's output layout exactly.
    * For each stripmine chunk of up to 8 packed words, the vector code writes:
    *   byte0 lumas for all lanes, then byte1, then byte2, then byte3.
-   * This scalar loop computes the same pixels and stores to the same addresses.
+   *
+   * Keep the scalar baseline fair by loading each packed source word once, then
+   * immediately computing its four byte results.  The four byte operations are
+   * manually unrolled so the compiler does not need to reload rp/gp/bp across
+   * a byte-major inner loop.  Stores still use byte-major offsets so the output
+   * layout remains identical to the vector benchmark.
    */
-  uint32_t out_idx = 0u;
+  uint32_t out_base = 0u;
   for (uint32_t base = 0u; base < NWORDS; base += VLMAX_WORDS) {
     const uint32_t vl = ((NWORDS - base) < VLMAX_WORDS) ? (NWORDS - base) : VLMAX_WORDS;
 
-    uint32_t rp[VLMAX_WORDS];
-    uint32_t gp[VLMAX_WORDS];
-    uint32_t bp[VLMAX_WORDS];
-
     for (uint32_t lane = 0u; lane < vl; ++lane) {
-      rp[lane] = in_r_packed[base + lane];
-      gp[lane] = in_g_packed[base + lane];
-      bp[lane] = in_b_packed[base + lane];
+      const uint32_t r = in_r_packed[base + lane];
+      const uint32_t g = in_g_packed[base + lane];
+      const uint32_t b = in_b_packed[base + lane];
+
+      out_luma32[out_base + lane]          = rgb2luma_scalar_u32(r,        g,        b);
+      out_luma32[out_base + vl + lane]     = rgb2luma_scalar_u32(r >> 8,   g >> 8,   b >> 8);
+      out_luma32[out_base + 2u * vl + lane] = rgb2luma_scalar_u32(r >> 16,  g >> 16,  b >> 16);
+      out_luma32[out_base + 3u * vl + lane] = rgb2luma_scalar_u32(r >> 24,  g >> 24,  b >> 24);
     }
 
-    for (uint32_t byte = 0u; byte < 4u; ++byte) {
-      const uint32_t sh = 8u * byte;
-      for (uint32_t lane = 0u; lane < vl; ++lane) {
-        out_luma32[out_idx++] = rgb2luma_scalar_u32(rp[lane] >> sh,
-                                                    gp[lane] >> sh,
-                                                    bp[lane] >> sh);
-      }
-    }
+    out_base += 4u * vl;
   }
 
   *PERF_END_MMIO = 1u;

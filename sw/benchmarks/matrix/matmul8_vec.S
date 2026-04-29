@@ -50,6 +50,9 @@
  *     ...
  *     acc += A[i,7] * B[7,*]
  *     store acc to C[i,*]
+ *
+ * The vector unit is expected to handle vector instruction dependencies
+ * through its busy/done handshake and synchronous-VRF read state.
  */
 
 matmul8_vec:
@@ -67,7 +70,7 @@ matmul8_vec:
     RVV_VSETVLI(5, 5, 0x0D0) /* t0=x5 -> vl=8, e32,m1,ta,ma */
 
     /* Load all 8 rows of B one time: v0..v7 */
-    RVV_VLE32(0, 9)          /* v0 <- B[0,*], rs1=s1=x9   */
+    RVV_VLE32(0, 9)          /* v0 <- B[0,*], rs1=s1=x9 */
     addi s1, s1, 32
     RVV_VLE32(1, 9)          /* v1 <- B[1,*] */
     addi s1, s1, 32
@@ -87,63 +90,39 @@ matmul8_vec:
 
 1:
     /* Load current C row into accumulator v8. C is preloaded to zero. */
-    RVV_VLE32(8, 18)         /* rs1=s2=x18 */
-
-    /*
-     * BRAM-style VRF workaround:
-     * No read-during-write forwarding is available, so avoid issuing a
-     * consumer vector instruction immediately after a producer that writes
-     * the same vector register. Insert one scalar bubble (nop) between
-     * vmul->vadd on v9 and between vadd->later consumers of v8.
-     */
+    RVV_VLE32(8, 18)         /* v8 <- C[i,*], rs1=s2=x18 */
 
     lw      t1,  0(s0)
-    RVV_OPIVX(F6_VMUL, 9, 6, 0)  /* v9 = v0 * t1,  t1=x6 */
-    nop
+    RVV_OPIVX(F6_VMUL, 9, 6, 0)  /* v9 = v0 * t1, t1=x6 */
     RVV_OPIVV(F6_VADD, 8, 9, 8)  /* v8 = v8 + v9 */
-    nop
 
     lw      t1,  4(s0)
     RVV_OPIVX(F6_VMUL, 9, 6, 1)  /* v9 = v1 * t1 */
-    nop
     RVV_OPIVV(F6_VADD, 8, 9, 8)
-    nop
 
     lw      t1,  8(s0)
     RVV_OPIVX(F6_VMUL, 9, 6, 2)  /* v9 = v2 * t1 */
-    nop
     RVV_OPIVV(F6_VADD, 8, 9, 8)
-    nop
 
     lw      t1, 12(s0)
     RVV_OPIVX(F6_VMUL, 9, 6, 3)  /* v9 = v3 * t1 */
-    nop
     RVV_OPIVV(F6_VADD, 8, 9, 8)
-    nop
 
     lw      t1, 16(s0)
     RVV_OPIVX(F6_VMUL, 9, 6, 4)  /* v9 = v4 * t1 */
-    nop
     RVV_OPIVV(F6_VADD, 8, 9, 8)
-    nop
 
     lw      t1, 20(s0)
     RVV_OPIVX(F6_VMUL, 9, 6, 5)  /* v9 = v5 * t1 */
-    nop
     RVV_OPIVV(F6_VADD, 8, 9, 8)
-    nop
 
     lw      t1, 24(s0)
     RVV_OPIVX(F6_VMUL, 9, 6, 6)  /* v9 = v6 * t1 */
-    nop
     RVV_OPIVV(F6_VADD, 8, 9, 8)
-    nop
 
     lw      t1, 28(s0)
     RVV_OPIVX(F6_VMUL, 9, 6, 7)  /* v9 = v7 * t1 */
-    nop
     RVV_OPIVV(F6_VADD, 8, 9, 8)
-    nop
 
     RVV_VSE32(8, 18)         /* store C[i,*] */
 
